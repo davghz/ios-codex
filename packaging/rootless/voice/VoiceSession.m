@@ -267,6 +267,11 @@ static BOOL hostEndedAudio;
         *code = 25;
         return [self openDevices:m[@"selection"]] ? @{@"type":@"devicesOpened"} : nil;
     }
+    // The CLI polls its meters as soon as it has an offer, even while the
+    // remote answer is pending. No device is open during that interval.
+    if ([kind isEqual:@"inspectAudio"] && fields(m, @[@"type"]) && _peer && !_devicesOpened) {
+        return @{@"type":@"audioState", @"state":@{@"microphonePeak":@0, @"speakerPeak":@0}};
+    }
     if (!_devicesOpened) return nil;
     if (self.audioFailed) { *code = 37; return nil; }
     if ([kind isEqual:@"setAudioControls"] && fields(m, @[@"type", @"controls"])) {

@@ -9,6 +9,7 @@ import secrets
 import select
 import struct
 import subprocess
+import sys
 import tempfile
 
 
@@ -34,19 +35,12 @@ def check_app_server(cli, workspace, env):
                 child.wait()
 
 
-def check_voice_proxy():
-    root = Path("/var/jb/usr/libexec/codex-ios")
-    provenance = Path("/var/jb/usr/share/doc/com.openai.codex-ios/UPSTREAM.txt").read_text()
-    commit = re.search(r"^Upstream commit: ([0-9a-f]{40})$", provenance, re.MULTILINE)[1]
-    requests = [{"type": "hello", "protocol": 1, "buildCommit": commit},
-                {"type": "listDevices", "kind": "input"},
-                {"type": "listDevices", "kind": "output"}, {"type": "close"}]
+def voice_exchange(command, requests, timeout):
     data = bytearray()
     for request in requests:
         payload = json.dumps(request).encode()
         data.extend(struct.pack("!I", len(payload)) + payload)
-    result = subprocess.run([root / "codex-voice-host"], input=data, capture_output=True,
-                            timeout=8, check=True)
+    result = subprocess.run(command, input=data, capture_output=True, timeout=timeout, check=True)
     output = result.stdout
     replies = []
     while output:
@@ -54,9 +48,31 @@ def check_voice_proxy():
         assert 0 < size <= 128 * 1024 and len(output) >= 4 + size
         replies.append(json.loads(output[4:4 + size]))
         output = output[4 + size:]
+    return replies
+
+
+def check_voice_proxy():
+    root = Path("/var/jb/usr/libexec/codex-ios")
+    provenance = Path("/var/jb/usr/share/doc/com.openai.codex-ios/UPSTREAM.txt").read_text()
+    commit = re.search(r"^Upstream commit: ([0-9a-f]{40})$", provenance, re.MULTILINE)[1]
+    hello = {"type": "hello", "protocol": 1, "buildCommit": commit}
+    replies = voice_exchange([root / "codex-voice-host"], [hello,
+        {"type": "listDevices", "kind": "input"}, {"type": "listDevices", "kind": "output"},
+        {"type": "close"}], timeout=8)
     assert [r["type"] for r in replies] == ["ready", "deviceList", "deviceList", "closed"]
     assert replies[1]["devices"][0]["name"] == "iPhone microphone"
     assert replies[2]["devices"][0]["name"] == "iPhone speaker"
+
+    # The real CLI polls the audio meters while it waits for the server's SDP
+    # answer. Exercise that order without opening a microphone or speaker.
+    runner = "import ctypes, sys; sys.exit(ctypes.CDLL(sys.argv[1]).CodexVoiceRun(0, 1))"
+    library = root / "voice/libCodexVoice.dylib"
+    replies = voice_exchange([sys.executable, "-c", runner, library], [hello,
+        {"type": "initializeRuntime"}, {"type": "startTransport"}, {"type": "inspectAudio"},
+        {"type": "inspectAudio"}, {"type": "close"}], timeout=35)
+    assert [r["type"] for r in replies] == ["ready", "runtimeReady", "offer", "audioState", "audioState", "closed"]
+    assert "m=audio" in replies[2]["sdp"]
+    assert all(r["state"] == {"microphonePeak": 0, "speakerPeak": 0} for r in replies[3:5])
 
 
 def main():
@@ -100,7 +116,7 @@ def main():
         assert isinstance(config, dict)
         check_app_server(cli, workspace, env)
         check_voice_proxy()
-        print("PASS Voice protocol and iPhone audio route enumeration", flush=True)
+        print("PASS Voice protocol, iPhone audio routes and meter polling before a remote answer", flush=True)
         print("PASS feature flags, shell completions, MCP, plugin marketplaces, app-server config", flush=True)
         report = run(cli, "doctor", "--summary", "--ascii", "--no-color", timeout=90)
         counts = next((line for line in report.splitlines() if " fail" in line and " ok" in line), "")
