@@ -50,6 +50,11 @@ The package is written to `dist/com.openai.codex-ios_0.168.0-2+rootless_iphoneos
 The build verifies the pinned source checksums and uses Rust 1.95.0. The
 earlier 0.103.0 package is archived in `dist`.
 
+To build the 0.173.0 package with Voice, run
+`python3 scripts/build-rootless-release.py rust-v0.173.0 dist` on the Mac.
+It builds both Rust executables, checks the pinned WebRTC SDK, and writes the
+rootless `.deb` and its SHA256 checksum to `dist`.
+
 ## Platform features
 
 On iOS, Codex polls watched paths every five seconds. Recursive skill and
@@ -78,3 +83,25 @@ HTTPS fallback. A read-only tool request executed `python3 --version` and a
 fixed marker command successfully through the native Code Mode host. The
 helper also passed JavaScript, persistent-state, and asynchronous tool callback
 protocol tests on that device; see `CODE-MODE-HOST.md`.
+
+### Voice in t3rm
+
+The 0.173.0 revision 2 package includes an iOS WebRTC audio library. Install a
+compatible rootless terminal (t3rm 0.2.0 alpha 2 revision 6 or t3rm Agent
+0.4.6) and open a signed-in Codex chat. Press **F8** on the terminal’s **fn** keyboard shelf to
+start a live Voice conversation, confirm in the terminal, and allow microphone
+access when iOS asks. F8 again ends the conversation. The terminal follows the
+iPhone’s current audio route and ends the call when it enters the background.
+
+To dictate a draft, tap the prompt in the pane you want to use. Choose **Voice
+Dictation** above **Split Pane** or tap the microphone button in landscape.
+Tap the microphone again to finish. The terminal inserts the transcript into
+the focused prompt as an editable draft. Press Return to send it. At an idle
+shell prompt, dictating the single word **Codex** opens the CLI in that pane.
+Exiting Codex restores the shell. Other panes keep their sessions.
+iOS manages speech recognition and microphone permissions separately for each app.
+
+The local interactive CLI uses its embedded app server. Explicit remote server
+connections still use the supplied endpoint. To smoke-test the installed CLI
+as mobile, run `python3 scripts/smoke-ios-cli.py --live` on the phone; the live
+check uses the signed-in account and a temporary workspace.

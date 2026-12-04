@@ -33,6 +33,10 @@ class RootlessReleaseTests(unittest.TestCase):
             self.assertIn('"version":"0.172.0"', output.read_text())
             self.assertNotIn('"version":"0.170.0"', output.read_text())
 
+    def test_voice_revision_for_existing_upstream_release(self):
+        self.assertEqual(package_revision("0.173.0"), 2)
+        self.assertEqual(package_revision("0.174.0"), 1)
+
     def test_publish_latest_revision_once_and_ignore_stale_artifacts(self):
         with tempfile.TemporaryDirectory() as tmp:
             artifacts = Path(tmp)

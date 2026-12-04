@@ -55,7 +55,7 @@
 +#[cfg(not(any(target_os = "android", target_os = "ios")))]
  fn read_clipboard_image(
      clipboard: &mut arboard::Clipboard,
-@@ -115,14 +115,14 @@
+@@ -115,9 +115,9 @@
  }
  
 -/// Android/Termux does not support arboard; return a clear error.
@@ -68,35 +68,14 @@
 +        "clipboard image paste is unsupported on this platform".into(),
      ))
  }
- 
- /// Convenience: write to a temp file and return its path + info.
--#[cfg(not(target_os = "android"))]
-+#[cfg(not(any(target_os = "android", target_os = "ios")))]
- pub fn paste_image_to_temp_png() -> Result<(PathBuf, PastedImageInfo), PasteImageError> {
-     // First attempt: read image from system clipboard via arboard (native paths or image data).
-@@ -235,9 +235,9 @@
- }
- 
--#[cfg(target_os = "android")]
-+#[cfg(any(target_os = "android", target_os = "ios"))]
- pub fn paste_image_to_temp_png() -> Result<(PathBuf, PastedImageInfo), PasteImageError> {
-     // Keep error consistent with paste_image_as_png.
-     Err(PasteImageError::ClipboardUnavailable(
--        "clipboard image paste is unsupported on Android".into(),
-+        "clipboard image paste is unsupported on this platform".into(),
-     ))
- }
 --- a/codex-rs/tui/src/clipboard_copy.rs
 +++ b/codex-rs/tui/src/clipboard_copy.rs
-@@ -110,7 +110,7 @@
-         wsl_session: is_wsl_session(),
-         tmux_session: is_tmux_session(),
+@@ -112,4 +112,4 @@
      };
 -    #[cfg(not(target_os = "android"))]
 +    #[cfg(not(any(target_os = "android", target_os = "ios")))]
      let native_copy = {
          // Bound WSL native setup: even initialization can block forever.
-         let clipboard = (!environment.wsl_session).then(arboard::Clipboard::new);
 @@ -122,9 +122,9 @@
              arboard_copy(clipboard, text, html)
          }

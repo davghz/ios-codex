@@ -1,0 +1,28 @@
+diff --git a/codex-rs/tui/src/app.rs b/codex-rs/tui/src/app.rs
+--- a/codex-rs/tui/src/app.rs
++++ b/codex-rs/tui/src/app.rs
+@@ -1204,11 +1204,18 @@
+         self.cancel_primed_browsing_for_event(&event);
+         let voice_toggle = |app: &Self, key: KeyEvent| {
++            // iOS live audio belongs to an explicit F8 press in the interactive chat.
++            // Chord completions use synthetic function keys, distinct from the physical F8.
++            let contexts = app.active_keymap_contexts();
+             key.kind == KeyEventKind::Press
+-                && app
+-                    .active_keymap_contexts()
+-                    .contains_action(crate::keymap::KeymapActionId {
+-                        context: crate::keymap::KeymapContext::Chat,
+-                        action: "toggle_voice",
+-                    })
++                && (!cfg!(target_os = "ios")
++                    || (crate::keymap::is_plain_f8_press(key)
++                        && app.chat_widget.no_modal_or_popup_active()
++                        && !app.sidebar_has_focus()
++                        && contexts.contains(crate::keymap::KeymapContext::Chat)
++                        && contexts.contains(crate::keymap::KeymapContext::Global)))
++                && contexts.contains_action(crate::keymap::KeymapActionId {
++                    context: crate::keymap::KeymapContext::Chat,
++                    action: "toggle_voice",
++                })
+                 && app.keymap.chat.toggle_voice.is_pressed(key)
+         };

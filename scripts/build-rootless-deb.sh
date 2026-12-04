@@ -9,14 +9,20 @@ TEMPLATE="$ROOT/packaging/rootless"
 VERSION="${3:-}"
 PROVENANCE="${4:-$TEMPLATE/UPSTREAM.txt}"
 OUTPUT_DIR="${CODEX_PACKAGE_OUTPUT_DIR:-$ROOT/dist}"
-if [ "$#" -ne 2 ] && { [ "$#" -ne 4 ] || ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+\+rootless$ ]]; }; then
-    echo 'Provide a rootless Debian version and its upstream provenance file.' >&2
-    exit 1
-fi
+VOICE_DIR="${5:-}"
+case "$#" in
+    2) ;;
+    4|5)
+        [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+\+rootless$ ]] || {
+            echo 'Invalid rootless Debian version.' >&2; exit 1;
+        }
+        ;;
+    *) echo 'Usage: build-rootless-deb.sh codex code-mode-host [version provenance [voice-directory]]' >&2; exit 1 ;;
+esac
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/codex-rootless.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 
-for tool in dpkg-deb ldid otool; do
+for tool in dpkg-deb ldid otool xcrun; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 # macOS and simulator executables cannot run on a jailbroken iPhone.
@@ -38,7 +44,17 @@ if [ -n "$VERSION" ]; then
 else
     cp "$TEMPLATE/DEBIAN/control" "$STAGE/DEBIAN/control"
 fi
-cp "$TEMPLATE/codex" "$TEMPLATE/codex-update" "$STAGE/var/jb/usr/bin/"
+if [ -n "$VOICE_DIR" ]; then
+    cp -R "$VOICE_DIR/voice" "$STAGE/var/jb/usr/libexec/codex-ios/"
+    cp "$VOICE_DIR/codex-voice-host" "$STAGE/var/jb/usr/libexec/codex-ios/"
+    cp "$VOICE_DIR/WebRTC-LICENSE" "$STAGE/var/jb/usr/share/doc/com.openai.codex-ios/"
+    sed -i.bak '/^Depends:/s/$/, uikittools/' "$STAGE/DEBIAN/control"
+    rm "$STAGE/DEBIAN/control.bak"
+fi
+cp "$TEMPLATE/codex" "$STAGE/var/jb/usr/libexec/codex-ios/launch.sh"
+cp "$TEMPLATE/codex-update" "$STAGE/var/jb/usr/bin/"
+xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -Os "$TEMPLATE/launcher.c" -o "$STAGE/var/jb/usr/bin/codex"
+ldid -S "$STAGE/var/jb/usr/bin/codex"
 cp "$BINARY" "$STAGE/var/jb/usr/libexec/codex-ios/codex"
 cp "$CODE_MODE_HOST_BINARY" "$STAGE/var/jb/usr/libexec/codex-ios/codex-code-mode-host"
 cp "$TEMPLATE/LICENSE" "$TEMPLATE/NOTICE" \

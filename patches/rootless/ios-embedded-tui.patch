@@ -1,0 +1,31 @@
+diff --git a/codex-rs/tui/src/startup_orchestration.rs b/codex-rs/tui/src/startup_orchestration.rs
+--- a/codex-rs/tui/src/startup_orchestration.rs
++++ b/codex-rs/tui/src/startup_orchestration.rs
+@@ -221,5 +221,8 @@
+         std::env::var_os(codex_exec_server::CODEX_EXEC_SERVER_URL_ENV_VAR).as_deref(),
+     );
+-    let reuse_implicit_local_daemon = daemon_exclusion.is_none();
++    // The rootless iOS package ships an in-process server and has no installable
++    // managed daemon. An explicit remote or Unix-socket endpoint is still valid.
++    let ios_local = cfg!(target_os = "ios") && explicit_remote_endpoint.is_none();
++    let reuse_implicit_local_daemon = !ios_local && daemon_exclusion.is_none();
+     let search_forces_embedded = cli.web_search
+         && daemon_startup::config_exclusion(
+@@ -571,4 +574,5 @@
+     };
+     let auto_start_daemon = cfg!(any(unix, windows))
++        && !ios_local
+         && (cli.agents_overview || config.features.enabled(Feature::DaemonAutoStart))
+         && implicit_connection
+@@ -748,4 +752,5 @@
+         _ if elevated_warning.is_some() => "elevated_windows",
+         (_, Some("--no-daemon")) => "explicit_no_daemon",
++        (AppServerTarget::Embedded, _) if ios_local => "ios_embedded",
+         (_, Some(_)) => "incompatible_option",
+         _ if auto_start_daemon => "auto_start",
+@@ -812,4 +817,5 @@
+                 _ if elevated_warning.is_some() => "windows_elevated",
+                 Some("--no-daemon") => "explicit_no_daemon",
++                _ if ios_local => "ios_embedded",
+                 Some("--profile") => "profile",
+                 Some("--oss") => "oss",

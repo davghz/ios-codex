@@ -137,15 +137,25 @@ def build(tag, output):
         v8_env, v8_provenance = prepare_v8(source, work, workspace)
         update_workspace_lockfile(workspace / "Cargo.lock", version)
         patches = ROOT / "patches/rootless"
+        version_tuple = tuple(map(int, version.split(".")))
+        with_voice = version_tuple >= (0, 173, 0)
+        voice_patches = []
+        if with_voice:
+            # Upstream moved voice key dispatch from app.rs to app/input.rs in 0.174.
+            f8_patch = "ios-f8-dispatch-0.174.patch" if version_tuple >= (0, 174, 0) else "ios-f8-dispatch-0.173.patch"
+            voice_patches = [patches / "ios-voice-client.patch", patches / f8_patch]
         subprocess.run([
             "git", "-C", source, "apply", patches / "codex-ios.patch",
+            patches / "ios-embedded-tui.patch",
+            *([patches / "ios-legacy-clipboard-images.patch"] if version_tuple < (0, 174, 0) else []),
+            *voice_patches,
             patches / "ios-file-watcher.patch",
             patches / "codex-code-mode-host-0.168.0-ios.patch",
         ], check=True)
 
         env = os.environ.copy()
         env.pop("GH_TOKEN", None)
-        env.update(v8_env, CARGO_TARGET_DIR=str(work / "target"))
+        env.update(v8_env, CARGO_TARGET_DIR=str(work / "target"), STABLE_GIT_COMMIT=commit)
         provenance = work / "UPSTREAM.txt"
         provenance.write_text(
             f"Codex version: {version}\nUpstream tag: {tag}\nUpstream commit: {commit}\n"
@@ -159,10 +169,16 @@ def build(tag, output):
                 "bash", ROOT / "scripts/build-ios-cargo.sh", source, toolchain, package, binary, "--locked",
             ], env=env, check=True)
 
+        voice_args = []
+        if with_voice:
+            voice_dir = work / "voice"
+            subprocess.run(["bash", ROOT / "scripts/build-ios-voice.sh", voice_dir, commit], env=env, check=True)
+            voice_args.append(voice_dir)
+
         binaries = Path(env["CARGO_TARGET_DIR"]) / V8_TARGET / "release"
         subprocess.run([
             "bash", ROOT / "scripts/build-rootless-deb.sh", binaries / "codex",
-            binaries / "codex-code-mode-host", package_version, provenance,
+            binaries / "codex-code-mode-host", package_version, provenance, *voice_args,
         ], env={**env, "CODEX_PACKAGE_OUTPUT_DIR": str(output)}, check=True)
         package = output / package_name(version, revision)
         output.joinpath(package.name + ".sha256").write_text(f"{sha256(package)}  {package.name}\n")

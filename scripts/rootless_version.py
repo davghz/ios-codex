@@ -2,7 +2,7 @@
 
 
 def package_revision(version):
-    return 2 if version == "0.171.0" else 1
+    return 2 if version in ("0.171.0", "0.173.0") else 1
 
 
 def package_name(version, revision):

@@ -1,0 +1,336 @@
+diff --git a/codex-rs/realtime-webrtc/src/client.rs b/codex-rs/realtime-webrtc/src/client.rs
+--- a/codex-rs/realtime-webrtc/src/client.rs
++++ b/codex-rs/realtime-webrtc/src/client.rs
+@@ -22,5 +22,34 @@
+ 
+ const DEADLINE: Duration = Duration::from_secs(/*secs*/ 5);
+-const RUNTIME_INITIALIZATION_DEADLINE: Duration = Duration::from_secs(/*secs*/ 30);
++// First use on iOS can require a microphone permission prompt in the foreground terminal.
++const RUNTIME_INITIALIZATION_DEADLINE: Duration =
++    Duration::from_secs(if cfg!(target_os = "ios") { 120 } else { 30 });
++
++#[cfg(target_os = "ios")]
++pub(crate) fn ios_voice_root() -> Result<std::path::PathBuf> {
++    use std::os::unix::fs::PermissionsExt;
++    let root = std::path::Path::new("/var/jb/usr/libexec/codex-ios").canonicalize()?;
++    let helper = root.join("codex-voice-host");
++    let library = root.join("voice/libCodexVoice.dylib");
++    let framework = root.join("voice/Frameworks/WebRTC.framework/WebRTC");
++    let metadata = helper.metadata()?;
++    ensure!(
++        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
++        "iOS voice helper unavailable"
++    );
++    ensure!(
++        library.is_file() && library.canonicalize()? == library,
++        "iOS terminal voice library unavailable"
++    );
++    ensure!(
++        framework.is_file() && framework.canonicalize()? == framework,
++        "iOS voice framework unavailable"
++    );
++    ensure!(
++        helper.canonicalize()? == helper,
++        "iOS voice helper must be inside the physical package"
++    );
++    Ok(root)
++}
+ 
+ /// Startup failures eligible for recovery remain distinct from all other failures.
+@@ -43,4 +72,7 @@
+             Self::Failed => "voice connection failed",
+             Self::HelperStartup => "voice helper could not start",
++            Self::RuntimeInitialization if cfg!(target_os = "ios") => {
++                "voice audio runtime could not initialize; allow microphone access in t3rm or t3rm Agent"
++            }
+             Self::RuntimeInitialization => "voice audio runtime could not initialize",
+             Self::Transport => "voice transport could not connect",
+@@ -171,4 +203,23 @@
+     }
+ 
++    /// Use the helper shipped with the current installation, with the same framed handshake
++    /// and environment filtering for desktop packages and the rootless iOS package.
++    pub async fn connect_installed(build_commit: &str) -> Result<Self> {
++        #[cfg(target_os = "ios")]
++        {
++            let root = ios_voice_root()?;
++            let path = root.join("codex-voice-host");
++            Self::connect_at(root, path, build_commit).await
++        }
++        #[cfg(not(target_os = "ios"))]
++        {
++            let package = codex_install_context::InstallContext::current()
++                .package_layout
++                .as_ref()
++                .ok_or_else(|| anyhow::anyhow!("voice package unavailable"))?;
++            Self::connect(package, build_commit).await
++        }
++    }
++
+     pub async fn connect(package: &CodexPackageLayout, build_commit: &str) -> Result<Self> {
+         let root = package.package_dir.as_path().canonicalize()?;
+@@ -183,4 +234,12 @@
+             "voice helper must be inside the physical package"
+         );
++        Self::connect_at(root, path, build_commit).await
++    }
++
++    async fn connect_at(
++        root: std::path::PathBuf,
++        path: std::path::PathBuf,
++        build_commit: &str,
++    ) -> Result<Self> {
+         let environment = child_environment(std::env::vars_os());
+         #[cfg(target_os = "linux")]
+@@ -221,6 +280,10 @@
+             },
+             Message::Ready {},
+-            // Startup-linked native libraries load before the helper can acknowledge Hello.
+-            RUNTIME_INITIALIZATION_DEADLINE,
++            // The iOS relay acknowledges Hello before asking the terminal for microphone access.
++            if cfg!(target_os = "ios") {
++                DEADLINE
++            } else {
++                RUNTIME_INITIALIZATION_DEADLINE
++            },
+         )
+         .await?;
+@@ -301,4 +364,13 @@
+     vars.filter_map(|(key, value)| {
+         let key = key.into_string().ok()?;
++        #[cfg(target_os = "ios")]
++        if key == "T3RM_CODEX_VOICE_SCHEME" {
++            let value = value.into_string().ok()?;
++            return matches!(
++                value.as_str(),
++                "t3rm-codex-voice" | "t3rm-agent-codex-voice"
++            )
++            .then_some((key, value));
++        }
+         matches!(
+             key.to_ascii_uppercase().as_str(),
+diff --git a/codex-rs/realtime-webrtc/src/client_tests.rs b/codex-rs/realtime-webrtc/src/client_tests.rs
+--- a/codex-rs/realtime-webrtc/src/client_tests.rs
++++ b/codex-rs/realtime-webrtc/src/client_tests.rs
+@@ -4,4 +4,21 @@
+ 
+ use super::child_environment;
++
++#[test]
++fn forwards_only_known_ios_terminal_voice_schemes() {
++    let key = "T3RM_CODEX_VOICE_SCHEME";
++    for (scheme, known) in [
++        ("t3rm-codex-voice", true),
++        ("t3rm-agent-codex-voice", true),
++        ("t3rm-codex-voice://untrusted", false),
++        ("other", false),
++    ] {
++        let filtered = child_environment(std::iter::once((key.into(), scheme.into())));
++        assert_eq!(
++            filtered.get(key).map(String::as_str),
++            (cfg!(target_os = "ios") && known).then_some(scheme)
++        );
++    }
++}
+ 
+ #[test]
+diff --git a/codex-rs/realtime-webrtc/src/session.rs b/codex-rs/realtime-webrtc/src/session.rs
+--- a/codex-rs/realtime-webrtc/src/session.rs
++++ b/codex-rs/realtime-webrtc/src/session.rs
+@@ -22,6 +22,6 @@
+ use crate::VoiceHost;
+ 
+-// Handshake (5s), runtime initialization (30s), offer gathering (20s), plus overhead.
+-const STARTUP_WAIT: Duration = Duration::from_secs(/*secs*/ 60);
++// Handshake, runtime initialization (including first-use iOS consent), and offer gathering.
++const STARTUP_WAIT: Duration = Duration::from_secs(if cfg!(target_os = "ios") { 155 } else { 60 });
+ // An in-flight request (5s), answer (20s), devices (5s), controls (5s), plus overhead.
+ const ANSWER_WAIT: Duration = Duration::from_secs(/*secs*/ 40);
+@@ -83,4 +83,12 @@
+     /// Check package availability without loading native code or touching any audio device.
+     /// Linux packages may pair a musl application with a GNU helper; startup checks host loading.
++    #[cfg(target_os = "ios")]
++    pub fn is_supported() -> bool {
++        // Key bindings query this frequently. Package upgrades take effect on the next CLI launch.
++        static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++        *INSTALLED.get_or_init(|| crate::client::ios_voice_root().is_ok())
++    }
++
++    #[cfg(not(target_os = "ios"))]
+     pub fn is_supported() -> bool {
+         cfg!(any(
+@@ -99,8 +107,4 @@
+         selection: AudioDeviceSelection,
+     ) -> Result<StartedRealtimeWebrtcSession> {
+-        let package = codex_install_context::InstallContext::current()
+-            .package_layout
+-            .clone()
+-            .ok_or_else(|| anyhow::anyhow!("voice package unavailable"))?;
+         let build_commit = codex_build_info::BuildInfo::get().build_commit().to_owned();
+         let (sender, receiver) = mpsc::channel(/*buffer*/ 8);
+@@ -142,5 +146,5 @@
+                     let host = report_failure(
+                         ConnectionError::HelperStartup,
+-                        VoiceHost::connect(&package, &build_commit).await,
++                        VoiceHost::connect_installed(&build_commit).await,
+                     )?;
+                     let host = report_failure(
+@@ -177,4 +181,5 @@
+ 
+ // Availability is not proof of runtime integrity, device access, or session connectivity.
++#[cfg(any(not(target_os = "ios"), test))]
+ fn package_has_runtime(package: &std::path::Path) -> bool {
+     let voice = package.join("codex-resources/voice");
+diff --git a/codex-rs/tui/src/app/realtime_settings.rs b/codex-rs/tui/src/app/realtime_settings.rs
+--- a/codex-rs/tui/src/app/realtime_settings.rs
++++ b/codex-rs/tui/src/app/realtime_settings.rs
+@@ -151,10 +151,5 @@
+         tokio::spawn(async move {
+             let result = async {
+-                let package = codex_install_context::InstallContext::current()
+-                    .package_layout
+-                    .as_ref()
+-                    .ok_or_else(|| anyhow::anyhow!("voice package unavailable"))?;
+-                let mut host = codex_realtime_webrtc::VoiceHost::connect(
+-                    package,
++                let mut host = codex_realtime_webrtc::VoiceHost::connect_installed(
+                     codex_build_info::BuildInfo::get().build_commit(),
+                 )
+diff --git a/codex-rs/tui/src/chatwidget/realtime.rs b/codex-rs/tui/src/chatwidget/realtime.rs
+--- a/codex-rs/tui/src/chatwidget/realtime.rs
++++ b/codex-rs/tui/src/chatwidget/realtime.rs
+@@ -296,8 +296,10 @@
+ 
+         if !RealtimeWebrtcSession::is_supported() {
+-            self.add_error_message(
++            let message = if cfg!(target_os = "ios") {
++                "Voice requires the iOS voice helper and terminal voice library. Reinstall the matching rootless Codex package."
++            } else {
+                 "Voice requires macOS, an MSVC-based Windows build, or a glibc-based Linux build."
+-                    .to_string(),
+-            );
++            };
++            self.add_error_message(message.to_string());
+             return;
+         }
+diff --git a/codex-rs/tui/src/keymap/chords.rs b/codex-rs/tui/src/keymap/chords.rs
+--- a/codex-rs/tui/src/keymap/chords.rs
++++ b/codex-rs/tui/src/keymap/chords.rs
+@@ -149,4 +149,8 @@
+     /// Existing surface bindings and chord prefixes still win.
+     pub(crate) fn with_voice_toggle(self, keymap: &RuntimeKeymap) -> Self {
++        #[cfg(target_os = "ios")]
++        if !codex_realtime_webrtc::RealtimeWebrtcSession::is_supported() {
++            return Self(self.0 | VOICE_TOGGLE_BLOCKED);
++        }
+         let voice = KeymapActionId {
+             context: KeymapContext::Chat,
+diff --git a/codex-rs/tui/src/keymap.rs b/codex-rs/tui/src/keymap.rs
+--- a/codex-rs/tui/src/keymap.rs
++++ b/codex-rs/tui/src/keymap.rs
+@@ -666,4 +666,10 @@
+ }
+ 
++pub(crate) fn is_plain_f8_press(key: KeyEvent) -> bool {
++    key.code == KeyCode::F(8)
++        && key.modifiers.is_empty()
++        && key.kind == crossterm::event::KeyEventKind::Press
++}
++
+ impl RuntimeKeymap {
+     /// Return built-in defaults.
+@@ -711,4 +717,16 @@
+ 
+     fn resolve(keymap: &TuiKeymap, workspace: bool) -> Result<Self, String> {
++        // Strip iOS voice remaps before parsing single keys or chords so typing still reaches
++        // the composer and shortcut hints reflect the effective F8 binding.
++        #[cfg(target_os = "ios")]
++        let mut ios_keymap;
++        #[cfg(target_os = "ios")]
++        let keymap = if keymap.chat.toggle_voice.is_some() {
++            ios_keymap = keymap.clone();
++            ios_keymap.chat.toggle_voice = None;
++            &ios_keymap
++        } else {
++            keymap
++        };
+         // Inactive pane shortcuts must not claim keys or chord prefixes in classic mode.
+         let mut classic_keymap;
+diff --git a/codex-rs/tui/src/chatwidget/slash_dispatch.rs b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
+--- a/codex-rs/tui/src/chatwidget/slash_dispatch.rs
++++ b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
+@@ -41,4 +41,6 @@
+ const RAW_USAGE: &str = "Usage: /raw [on|off]";
+ const USAGE_CHATGPT_LOGIN_REQUIRED: &str = "Sign in with ChatGPT to use /usage.";
++
++const IOS_VOICE_START_HINT: &str = "Press F8 to start a live voice conversation.";
+ 
+ impl ChatWidget {
+@@ -399,4 +401,14 @@
+                 }
+             }
++            SlashCommand::Voice if cfg!(target_os = "ios") => {
++                if self.realtime_conversation_is_running() {
++                    self.app_event_tx.send(AppEvent::VoiceControl {
++                        thread_id: self.thread_id(),
++                        control: crate::app_event::VoiceControl::Stop,
++                    });
++                } else {
++                    self.add_info_message(IOS_VOICE_START_HINT.into(), None);
++                }
++            }
+             SlashCommand::Voice => {
+                 self.app_event_tx.send(AppEvent::VoiceControl {
+@@ -861,4 +873,7 @@
+             }
+             SlashCommand::Voice => match trimmed.to_ascii_lowercase().as_str() {
++                "start" if cfg!(target_os = "ios") => {
++                    self.add_info_message(IOS_VOICE_START_HINT.into(), None);
++                }
+                 "settings" => self.app_event_tx.send(AppEvent::OpenRealtimeSettings),
+                 "mute" => self.app_event_tx.send(AppEvent::VoiceControl {
+diff --git a/codex-rs/tui/src/slash_command.rs b/codex-rs/tui/src/slash_command.rs
+--- a/codex-rs/tui/src/slash_command.rs
++++ b/codex-rs/tui/src/slash_command.rs
+@@ -143,4 +143,7 @@
+             }
+             SlashCommand::Plan => "switch to Plan mode",
++            SlashCommand::Voice if cfg!(target_os = "ios") => {
++                "press F8 to start voice; use /voice settings to choose a voice"
++            }
+             SlashCommand::Voice => "start or stop voice; use /voice settings to choose a voice",
+             SlashCommand::Goal => "set or view the goal for a long-running task",
+diff --git a/codex-rs/tui/src/keymap/voice_tests.rs b/codex-rs/tui/src/keymap/voice_tests.rs
+--- a/codex-rs/tui/src/keymap/voice_tests.rs
++++ b/codex-rs/tui/src/keymap/voice_tests.rs
+@@ -5,4 +5,30 @@
+ use crate::key_hint::KeyBindingListExt;
+ use pretty_assertions::assert_eq;
++
++#[test]
++fn ios_voice_requires_an_unmodified_f8_press() {
++    use crossterm::event::KeyEventKind;
++    use crossterm::event::KeyModifiers;
++
++    let f8 = KeyCode::F(8);
++    assert!(is_plain_f8_press(KeyEvent::from(f8)));
++    for key in [KeyCode::Char('v'), KeyCode::F(9), KeyCode::F(64)] {
++        assert!(!is_plain_f8_press(KeyEvent::from(key)));
++    }
++    for modifier in [
++        KeyModifiers::CONTROL,
++        KeyModifiers::ALT,
++        KeyModifiers::SHIFT,
++    ] {
++        assert!(!is_plain_f8_press(KeyEvent::new(f8, modifier)));
++    }
++    for kind in [KeyEventKind::Repeat, KeyEventKind::Release] {
++        assert!(!is_plain_f8_press(KeyEvent::new_with_kind(
++            f8,
++            KeyModifiers::NONE,
++            kind
++        )));
++    }
++}
+ 
+ #[test]
