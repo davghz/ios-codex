@@ -55,6 +55,26 @@ def update_workspace_lockfile(path, version):
     path.write_text(text)
 
 
+def patch_clipboard(workspace):
+    # Upstream changes the clipboard functions between tags. Extend the platform
+    # guards so iOS uses the Android fallback wherever arboard is unavailable.
+    android = 'target_os = "android"'
+    mobile = 'any(target_os = "android", target_os = "ios")'
+    for name in ("clipboard_copy.rs", "clipboard_paste.rs", "clipboard_paste/text.rs"):
+        path = workspace / "tui/src" / name
+        text = path.read_text()
+        for before, after in (
+            (f"not({android})", f"not({mobile})"),
+            (f"#[cfg({android})]", f"#[cfg({mobile})]"),
+        ):
+            if before not in text:
+                raise ValueError(f"Missing clipboard guard {before} in {name}")
+            text = text.replace(before, after)
+        text = text.replace("Android/Termux does not support arboard", "Android/Termux and iOS do not support arboard")
+        text = text.replace(' on Android"', ' on this platform"')
+        path.write_text(text)
+
+
 def prepare_v8(source, work, workspace):
     manifest = read_toml(workspace / "Cargo.toml")
     v8 = manifest["patch"]["crates-io"]["v8"]
@@ -142,6 +162,8 @@ def build(tag, output):
             patches / "ios-file-watcher.patch",
             patches / "codex-code-mode-host-0.168.0-ios.patch",
         ], check=True)
+
+        patch_clipboard(workspace)
 
         env = os.environ.copy()
         env.pop("GH_TOKEN", None)
