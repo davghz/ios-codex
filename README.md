@@ -23,12 +23,14 @@ and the `source/` mirrors refer to that legacy port.
 
 ## What This Repo Includes
 
-- `dist/com.openai.codex-ios_0.0.0-6_iphoneos-arm.deb`
+- The legacy packaging scripts build `dist/com.openai.codex-ios_0.0.0-9_iphoneos-arm.deb` locally.
 - Upstream patch set: `patches/0001-ios-codex.patch`
 - Modified source files (for transparency):
   - `source/codex-rs/Cargo.toml`
   - `source/codex-rs/process-hardening/src/lib.rs`
   - `source/codex-rs/cli/src/main.rs`
+  - `source/codex-rs/tui/src/custom_terminal.rs`
+  - `source/codex-rs/tui/src/tui.rs`
   - `source/codex-rs/tui/src/terminal_palette.rs`
 - Build scripts:
   - `scripts/build-ios-binary.sh`
@@ -68,17 +70,17 @@ npm install -g @openai/codex@latest
 
 ## Install `.deb` on iOS
 
-Copy the package:
+Build the legacy package with the steps below, then copy it to the device.
 
 ```bash
-scp dist/com.openai.codex-ios_0.0.0-6_iphoneos-arm.deb root@<DEVICE_IP>:/var/root/
+scp dist/com.openai.codex-ios_0.0.0-9_iphoneos-arm.deb root@<DEVICE_IP>:/var/root/
 ```
 
 Install on device:
 
 ```bash
 ssh root@<DEVICE_IP>
-dpkg -i /var/root/com.openai.codex-ios_0.0.0-6_iphoneos-arm.deb
+dpkg -i /var/root/com.openai.codex-ios_0.0.0-9_iphoneos-arm.deb
 ```
 
 Verify as `mobile` (NewTerm2 user):
@@ -135,7 +137,7 @@ Build package:
 
 Output:
 
-`dist/com.openai.codex-ios_0.0.0-6_iphoneos-arm.deb`
+`dist/com.openai.codex-ios_0.0.0-9_iphoneos-arm.deb`
 
 ## How the Package Works
 
@@ -152,7 +154,8 @@ Changes applied:
 
 - Adds target mapping for `aarch64-apple-ios`
 - Adds `case "ios"` platform dispatch
-- Forces `--no-alt-screen` and `disable_paste_burst=true` to reduce NewTerm2 TUI/paste glitches
+- Keeps upstream TUI mode/animation defaults and sets `disable_paste_burst=true`
+- Resets terminal scroll/style state on launcher exit to avoid prompt/gap artifacts in NewTerm
 - Signs `codex` and `node22` with `ldid -S` when available
 
 ## Future Updates (Safe Path)

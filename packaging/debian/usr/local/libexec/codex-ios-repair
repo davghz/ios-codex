@@ -195,16 +195,23 @@ if [ "${1:-}" = "update" ]; then
   fi
 fi
 
-ALT_SCREEN_CFG='tui.alternate_screen="always"'
-TUI_ANIM_CFG='tui.animations=false'
-TUI_TOOLTIPS_CFG='tui.show_tooltips=false'
-exec /usr/local/bin/node22 --max-opt=0 --no-sparkplug --max-old-space-size=512 --disable-wasm-trap-handler \
+cleanup_terminal() {
+  # NewTerm can retain scroll region/style state when a TUI exits unexpectedly.
+  # Reset terminal mode and force a clean shell repaint after the TUI exits.
+  [ -t 1 ] || return 0
+  printf '\033[r\033[0m\033[?25h\033[2J\033[H' >/dev/tty 2>/dev/null || true
+  stty sane 2>/dev/null || true
+}
+
+trap cleanup_terminal EXIT HUP INT TERM
+/usr/local/bin/node22 --max-opt=0 --no-sparkplug --max-old-space-size=512 --disable-wasm-trap-handler \
   /usr/local/lib/node_modules/@openai/codex/bin/codex.js \
   -c disable_paste_burst=true \
-  -c "$ALT_SCREEN_CFG" \
-  -c "$TUI_ANIM_CFG" \
-  -c "$TUI_TOOLTIPS_CFG" \
   "$@"
+status=$?
+trap - EXIT HUP INT TERM
+cleanup_terminal
+exit "$status"
 EOF
 chown root:wheel "$CODEX_LAUNCHER" 2>/dev/null || true
 chmod 755 "$CODEX_LAUNCHER"
