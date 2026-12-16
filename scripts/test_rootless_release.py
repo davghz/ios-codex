@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -63,6 +64,27 @@ pretty_assertions = { workspace = true }
             self.assertIn('"version":"0.171.0"', output.read_text())
             self.assertIn('"version":"0.172.0"', output.read_text())
             self.assertNotIn('"version":"0.170.0"', output.read_text())
+
+    def test_voice_revision_for_existing_upstream_release(self):
+        self.assertEqual(package_revision("0.173.0"), 2)
+        self.assertEqual(package_revision("0.174.0"), 1)
+        self.assertEqual(package_revision("0.177.4"), 2)
+        self.assertEqual(package_revision("0.178.0"), 1)
+
+    def test_older_voice_builds_are_available_by_request(self):
+        versions = ["0.173.0", "0.177.4", "0.178.0"]
+        published = [release(v, 1) for v in versions[:2]]
+        tags = [{"tagName": "rust-v" + v} for v in versions]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sync, "releases", return_value=published):
+            output = Path(tmp) / "output"
+            with patch.dict(os.environ, GITHUB_OUTPUT=str(output)):
+                with patch.object(sync, "gh_json", return_value=tags):
+                    sync.discover("test/repo", "")
+                with patch.object(sync, "gh_json", return_value={"draft": False, "prerelease": False}):
+                    sync.discover("test/repo", "rust-v0.177.4")
+            scheduled, requested = [json.loads(line.removeprefix("pending=")) for line in output.read_text().splitlines()]
+            self.assertEqual([item["version"] for item in scheduled], ["0.178.0"])
+            self.assertEqual([item["version"] for item in requested], ["0.177.4"])
 
     def test_publish_latest_revision_once_and_ignore_stale_artifacts(self):
         with tempfile.TemporaryDirectory() as tmp:

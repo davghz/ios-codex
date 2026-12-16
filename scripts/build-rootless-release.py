@@ -133,6 +133,28 @@ def prepare_v8(source, work, workspace):
     }, f"Rusty V8 version: {version}\nRusty V8 commit: {revision}\nRusty V8 source SHA256: {fork_digest}\n"
 
 
+def apply_ios_patches(source, version):
+    patches = ROOT / "patches/rootless"
+    git = ["git", "-C", source, "apply"]
+    # The startup code moved independently of the keyboard changes. Select a
+    # complete matching patch without relying on a single release tag.
+    embedded = patches / "ios-embedded-tui.patch"
+    if subprocess.run([*git, "--check", embedded], stderr=subprocess.DEVNULL).returncode:
+        embedded = patches / "ios-embedded-tui-current.patch"
+
+    selected = [patches / "codex-ios.patch", embedded, patches / "ios-file-watcher.patch",
+                patches / "codex-code-mode-host-0.168.0-ios.patch"]
+    version_tuple = tuple(map(int, version.split(".")))
+    with_voice = version_tuple >= (0, 173, 0)
+    if with_voice:
+        # Upstream moved F8 dispatch to app/input.rs in 0.174.
+        dispatch = "0.174" if version_tuple >= (0, 174, 0) else "0.173"
+        selected.extend([patches / "ios-voice-client.patch", patches / f"ios-f8-dispatch-{dispatch}.patch"])
+    subprocess.run([*git, *selected], check=True)
+    patch_clipboard(source / "codex-rs")
+    return with_voice
+
+
 def build(tag, output):
     match = re.fullmatch(f"rust-v({VERSION})", tag)
     if not match:
@@ -156,18 +178,11 @@ def build(tag, output):
         toolchain = read_toml(workspace / "rust-toolchain.toml")["toolchain"]["channel"]
         v8_env, v8_provenance = prepare_v8(source, work, workspace)
         update_workspace_lockfile(workspace / "Cargo.lock", version)
-        patches = ROOT / "patches/rootless"
-        subprocess.run([
-            "git", "-C", source, "apply", patches / "codex-ios.patch",
-            patches / "ios-file-watcher.patch",
-            patches / "codex-code-mode-host-0.168.0-ios.patch",
-        ], check=True)
-
-        patch_clipboard(workspace)
+        with_voice = apply_ios_patches(source, version)
 
         env = os.environ.copy()
         env.pop("GH_TOKEN", None)
-        env.update(v8_env, CARGO_TARGET_DIR=str(work / "target"))
+        env.update(v8_env, CARGO_TARGET_DIR=str(work / "target"), STABLE_GIT_COMMIT=commit)
         provenance = work / "UPSTREAM.txt"
         provenance.write_text(
             f"Codex version: {version}\nUpstream tag: {tag}\nUpstream commit: {commit}\n"
@@ -176,6 +191,17 @@ def build(tag, output):
             f"{v8_provenance}Rusty V8 archive SHA256: {env['RUSTY_V8_ARCHIVE_SHA256']}\n"
             f"Rusty V8 binding SHA256: {sha256(Path(env['RUSTY_V8_SRC_BINDING_PATH']))}\n"
         )
+        voice_args = []
+        if with_voice:
+            subprocess.run([sys.executable, ROOT / "scripts/test_voice_proxy.py"], env=env, check=True)
+            voice_dir = work / "voice"
+            # Codex 0.178 added an exclusive media claim before starting a call.
+            protocol = (workspace / "realtime-webrtc/src/protocol.rs").read_text()
+            require_claim = "1" if "ClaimVoice {" in protocol else "0"
+            subprocess.run(["bash", ROOT / "scripts/build-ios-voice.sh", voice_dir, commit, require_claim],
+                           env=env, check=True)
+            voice_args.append(voice_dir)
+
         for package, binary in (("codex-cli", "codex"), ("codex-code-mode-host", "codex-code-mode-host")):
             subprocess.run([
                 "bash", ROOT / "scripts/build-ios-cargo.sh", source, toolchain, package, binary, "--locked",
@@ -184,7 +210,7 @@ def build(tag, output):
         binaries = Path(env["CARGO_TARGET_DIR"]) / V8_TARGET / "release"
         subprocess.run([
             "bash", ROOT / "scripts/build-rootless-deb.sh", binaries / "codex",
-            binaries / "codex-code-mode-host", package_version, provenance,
+            binaries / "codex-code-mode-host", package_version, provenance, *voice_args,
         ], env={**env, "CODEX_PACKAGE_OUTPUT_DIR": str(output)}, check=True)
         package = output / package_name(version, revision)
         output.joinpath(package.name + ".sha256").write_text(f"{sha256(package)}  {package.name}\n")

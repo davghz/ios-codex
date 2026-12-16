@@ -49,5 +49,13 @@ elif ! git -C "$SOURCE" apply --reverse --check "$WATCH_PATCH"; then
     exit 1
 fi
 
+EMBEDDED_PATCH="$ROOT/patches/rootless/ios-embedded-tui.patch"
+if git -C "$SOURCE" apply --check "$EMBEDDED_PATCH"; then
+    git -C "$SOURCE" apply "$EMBEDDED_PATCH"
+elif ! git -C "$SOURCE" apply --reverse --check "$EMBEDDED_PATCH"; then
+    echo 'Source does not match the embedded iOS TUI patch.' >&2
+    exit 1
+fi
+
 bash "$ROOT/scripts/build-ios-cargo.sh" "$SOURCE" "$RUST_TOOLCHAIN" codex-cli codex
 echo "Built: $SOURCE/codex-rs/target/aarch64-apple-ios/release/codex"

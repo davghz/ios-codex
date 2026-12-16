@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-from rootless_version import package_name, package_revision
+from rootless_version import VOICE_BACKPORTS, package_name, package_revision
 
 
 SEMVER = r"[0-9]+\.[0-9]+\.[0-9]+"
@@ -71,6 +71,8 @@ def discover(repo, requested_tag):
         if not match:
             continue
         number = semver(match[1])
+        if not requested_tag and match[1] in VOICE_BACKPORTS and number in published:
+            continue
         if number > BASE_VERSION and published.get(number, 0) < package_revision(match[1]):
             missing.append({"tag": tag, "version": match[1]})
     missing.sort(key=lambda release: semver(release["version"]))

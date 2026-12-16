@@ -50,6 +50,28 @@ The package is written to `dist/com.openai.codex-ios_0.168.0-2+rootless_iphoneos
 The build verifies the pinned source checksums and uses Rust 1.95.0. The
 earlier 0.103.0 package is archived in `dist`.
 
+## Build 0.178.0 with Voice
+
+On macOS, install Xcode, rustup, the GitHub CLI, Python 3.11 or newer,
+`dpkg-deb` and `ldid`. Sign in with `gh auth login` if needed.
+
+```sh
+export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+python3 scripts/build-rootless-release.py rust-v0.178.0 dist
+```
+
+The builder checks the pinned WebRTC SDK, tests the Voice handshake and
+compiles the CLI, Code Mode host and Voice helper for the same upstream commit.
+It writes the package, its SHA256 checksum and build provenance to `dist`.
+Use `rust-v0.173.0` or `rust-v0.177.4` for the optional revision 2 builds with
+Voice. Scheduled releases leave the original revision 1 packages in place.
+
+Run `codex --version` in a new terminal session after installation. For
+GPT-6.3-Astra, open `/model` and choose **Persistent** in the reasoning list
+when the account's model catalog offers it. Press **s** to try it in the
+current session or **Enter** to save it as the default. **More reasoning…**
+opens the Max and Ultra choices.
+
 ## Platform features
 
 On iOS, Codex polls watched paths every five seconds. Recursive skill and
@@ -78,3 +100,28 @@ HTTPS fallback. A read-only tool request executed `python3 --version` and a
 fixed marker command successfully through the native Code Mode host. The
 helper also passed JavaScript, persistent-state, and asynchronous tool callback
 protocol tests on that device; see `CODE-MODE-HOST.md`.
+
+### Voice in t3rm
+
+Codex 0.178.0 and the optional 0.173.0 and 0.177.4 revision 2 builds include
+an iOS WebRTC audio library. In 0.178.0, the Voice helper holds an exclusive
+lock while a session owns the microphone. Install a
+compatible rootless terminal (t3rm 0.2.0 alpha 2 revision 6 or t3rm Agent
+0.4.6) and open a signed-in Codex chat. Press **F8** on the terminal’s **fn**
+keyboard shelf to start a live Voice conversation. Confirm in the terminal and
+allow microphone access when iOS asks. F8 again ends the conversation. The terminal follows the
+iPhone’s current audio route and ends the call when it enters the background.
+
+To dictate a draft, tap the prompt in the pane you want to use. Choose **Voice
+Dictation** above **Split Pane** or tap the microphone button in landscape.
+Words appear in the focused prompt as you speak and update as recognition
+corrects them. Tap the microphone again to finish. You can edit the draft and
+press Return to send it. At an idle shell prompt, dictating the single word
+**Codex** opens the CLI in that pane. Exiting Codex restores the shell. Other
+panes keep their sessions.
+iOS manages speech recognition and microphone permissions separately for each app.
+
+The local interactive CLI uses its embedded app server. Explicit remote server
+connections still use the supplied endpoint. To smoke-test the installed CLI
+as `mobile`, run `python3 scripts/smoke-ios-cli.py --live` on the phone. The
+live check uses the signed-in account and a temporary workspace.

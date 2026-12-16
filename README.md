@@ -6,7 +6,9 @@ Download the `.deb` and its SHA256 checksum from the
 [latest rootless release](https://github.com/davghz/ios-codex/releases/latest).
 The package requires **jailbroken rootless iOS 15 or later** (`iphoneos-arm64`).
 
-The package installs Codex and the matching native Code Mode host under `/var/jb`.
+The package installs Codex, a native launcher and the matching Code Mode host
+under `/var/jb`. Codex 0.178.0 also includes Voice support for compatible t3rm
+terminals.
 Follow the [rootless installation instructions](packaging/rootless/README.md).
 
 GitHub Actions checks hourly for new stable Codex releases and publishes the iOS
@@ -14,6 +16,8 @@ package after a successful build. It also picks up a new Debian revision of an
 existing upstream version, including the iOS file-watcher fix in 0.171.0 revision 2.
 To check on demand, use **Run workflow** in
 [Codex rootless iOS releases](https://github.com/davghz/ios-codex/actions/workflows/rootless-release.yml).
+To request the optional Voice backports for previously published 0.173.0 or
+0.177.4 packages, enter the corresponding upstream tag in the workflow.
 
 ## Legacy rootful iOS port
 

@@ -1,0 +1,19 @@
+diff --git a/codex-rs/tui/src/app/input.rs b/codex-rs/tui/src/app/input.rs
+--- a/codex-rs/tui/src/app/input.rs
++++ b/codex-rs/tui/src/app/input.rs
+@@ -397,5 +397,15 @@
+                     context: crate::keymap::KeymapContext::Chat,
+                     action: "toggle_voice",
+                 })
+             && self.keymap.chat.toggle_voice.is_pressed(key)
++            && (!cfg!(target_os = "ios") || {
++                // Keep upstream input guards, including pending cloud connections.
++                // Only a physical F8 in interactive chat can open iOS Voice.
++                let contexts = self.active_keymap_contexts();
++                crate::keymap::is_plain_f8_press(key)
++                    && self.chat_widget.no_modal_or_popup_active()
++                    && !self.sidebar_has_focus()
++                    && contexts.contains(crate::keymap::KeymapContext::Chat)
++                    && contexts.contains(crate::keymap::KeymapContext::Global)
++            })
+     }
