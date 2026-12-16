@@ -1,8 +1,6 @@
 --- a/codex-rs/code-mode-runtime/Cargo.toml
 +++ b/codex-rs/code-mode-runtime/Cargo.toml
-@@ -27,7 +27,13 @@
- tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
- tokio-util = { workspace = true, features = ["codec", "compat", "rt"] }
+@@ -29,4 +29,10 @@
  tracing = { workspace = true }
 +# The published iOS V8 artifact is jitless and uses uncompressed pointers.
 +# Match its ABI; keep the desktop V8 memory sandbox enabled on other targets.
@@ -13,7 +11,6 @@
 +v8 = { workspace = true }
  
  [dev-dependencies]
- pretty_assertions = { workspace = true }
 --- a/codex-rs/code-mode-runtime/src/v8_init.rs
 +++ b/codex-rs/code-mode-runtime/src/v8_init.rs
 @@ -1,11 +1,20 @@

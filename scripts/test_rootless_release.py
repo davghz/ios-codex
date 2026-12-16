@@ -1,7 +1,9 @@
 import importlib.util
 import os
 from pathlib import Path
+import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -22,6 +24,35 @@ def release(version, revision):
 
 
 class RootlessReleaseTests(unittest.TestCase):
+    def test_v8_patch_preserves_upstream_dev_dependencies(self):
+        manifest = "codex-rs/code-mode-runtime/Cargo.toml"
+        host_patch = Path(__file__).resolve().parents[1] / "patches/rootless/codex-code-mode-host-0.168.0-ios.patch"
+        # Codex 0.178.0 inserted futures before pretty_assertions.
+        original = """[dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["codec", "compat", "rt"] }
+tracing = { workspace = true }
+v8 = { workspace = true, features = ["v8_enable_sandbox"] }
+
+[dev-dependencies]
+futures = { workspace = true, features = ["async-await"] }
+pretty_assertions = { workspace = true }
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / manifest
+            path.parent.mkdir(parents=True)
+            path.write_text(original)
+            subprocess.run(["git", "apply", f"--include={manifest}", host_patch], cwd=tmp, check=True)
+            patched = tomllib.loads(path.read_text())
+
+        expected = tomllib.loads(original)
+        desktop_v8 = expected["dependencies"].pop("v8")
+        expected["target"] = {
+            'cfg(not(target_os = "ios"))': {"dependencies": {"v8": desktop_v8}},
+            'cfg(target_os = "ios")': {"dependencies": {"v8": {"workspace": True}}},
+        }
+        self.assertEqual(patched, expected)
+
     def test_discover_missing_revision_without_rebuilding_older_packages(self):
         published = [release("0.170.0", 2), release("0.171.0", 1)]
         tags = [{"tagName": "rust-v" + v} for v in ("0.170.0", "0.171.0", "0.172.0")]
